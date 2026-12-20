@@ -44,6 +44,8 @@ const DOMAIN_MAP: Record<string, string> = {
   SOL: "solana.com",
   "XRP-USD": "ripple.com",
   XRP: "ripple.com",
+  "XNO-USD": "nano.org",
+  XNO: "nano.org",
   "DOGE-USD": "dogecoin.com",
   DOGE: "dogecoin.com",
   "ADA-USD": "cardano.org",
@@ -106,7 +108,7 @@ export function TickerLogo({
   const cleanSym = symbol?.toUpperCase() || "";
   const isCrypto =
     cleanSym.endsWith("-USD") ||
-    ["BTC", "ETH", "SOL", "XRP", "DOGE", "ADA", "BNB", "USDT"].includes(cleanSym);
+    ["BTC", "ETH", "SOL", "XRP", "XNO", "DOGE", "ADA", "BNB", "USDT"].includes(cleanSym);
   const cryptoCode = cleanSym.split("-")[0].toLowerCase();
 
   const indexConfig = INDEX_MAP[cleanSym];

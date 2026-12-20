@@ -25,6 +25,7 @@ const ASSET_NAMES: Record<string, { name: string; currency: string }> = {
   "ETH-USD": { name: "Ethereum", currency: "USD" },
   "SOL-USD": { name: "Solana", currency: "USD" },
   "XRP-USD": { name: "XRP", currency: "USD" },
+  "XNO-USD": { name: "Nano", currency: "USD" },
   "^GSPC": { name: "S&P 500", currency: "USD" },
   "^IXIC": { name: "Nasdaq Composite", currency: "USD" },
   "^DJI": { name: "Dow Jones", currency: "USD" },
@@ -107,7 +108,7 @@ export async function getTopAssets(
         symbols = ["INR=X", "EURUSD=X", "GBPUSD=X", "JPY=X"];
         break;
       case "CRYPTO":
-        symbols = ["BTC-USD", "ETH-USD", "SOL-USD", "XRP-USD"];
+        symbols = ["BTC-USD", "ETH-USD", "SOL-USD", "XRP-USD", "XNO-USD"];
         break;
       case "FUTURES":
         symbols = ["GC=F", "CL=F", "ES=F", "SI=F"];
@@ -163,7 +164,7 @@ export async function getTopAssets(
  */
 export async function getCryptoAssets(): Promise<AssetQuote[]> {
   return serverCache.getOrSet("crypto-movements", 15, async () => {
-    const symbols = ["BTC-USD", "ETH-USD", "SOL-USD"];
+    const symbols = ["BTC-USD", "ETH-USD", "SOL-USD", "XNO-USD"];
     try {
       const quotes = await yf.quote(symbols);
       const list = Array.isArray(quotes) ? quotes : [quotes];
@@ -203,7 +204,7 @@ export async function getCryptoAssets(): Promise<AssetQuote[]> {
  */
 export async function getPopularCryptos(): Promise<AssetQuote[]> {
   return serverCache.getOrSet("popular-cryptos", 15, async () => {
-    const symbols = ["BTC-USD", "ETH-USD", "SOL-USD", "XRP-USD"];
+    const symbols = ["BTC-USD", "ETH-USD", "SOL-USD", "XRP-USD", "XNO-USD"];
     try {
       const quotes = await yf.quote(symbols);
       const list = Array.isArray(quotes) ? quotes : [quotes];
