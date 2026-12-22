@@ -119,17 +119,6 @@ export function TickerLogo({
     DOMAIN_MAP[cleanSym] ||
     DOMAIN_MAP[cleanSym.split(".")[0]];
 
-  // Stage 0:
-  // - If index with direct logoUrl: load directly
-  // - If crypto: load dedicated CoinCap high-res icon
-  // - If stock with domain: load Google Favicon
-  // - Otherwise: Parqet / fallback
-  const [stage, setStage] = useState<number>(0);
-
-  const handleError = () => {
-    setStage((prev) => prev + 1);
-  };
-
   // Derive initial for fallback monogram
   const initial =
     cleanSym.replace(/[^A-Z]/g, "").slice(0, 2) ||
@@ -173,6 +162,23 @@ export function TickerLogo({
       rounded: "rounded-[2px]",
     });
   }
+
+  // Fallback progress belongs to this exact list of sources. A reused
+  // component (rows keyed by index) that gets another ticker starts again at
+  // its first source instead of inheriting the previous ticker's stage.
+  const sourcesKey = sources.map((s) => s.url).join("|");
+  const [progress, setProgress] = useState<{ key: string; stage: number }>({
+    key: sourcesKey,
+    stage: 0,
+  });
+  const stage = progress.key === sourcesKey ? progress.stage : 0;
+
+  const handleError = () => {
+    setProgress((prev) => ({
+      key: sourcesKey,
+      stage: (prev.key === sourcesKey ? prev.stage : 0) + 1,
+    }));
+  };
 
   const source = sources[stage];
   if (source) {
