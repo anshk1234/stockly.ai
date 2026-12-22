@@ -135,95 +135,60 @@ export function TickerLogo({
     cleanSym.replace(/[^A-Z]/g, "").slice(0, 2) ||
     (name ? name.slice(0, 1).toUpperCase() : "$");
 
+  // Each logo source gets exactly one stage, in order, counting only the
+  // sources that apply to this symbol. A failed load (onError) advances the
+  // stage to the next distinct URL, so every source is tried once and the
+  // monogram is always reachable: re-rendering the same src would fire no
+  // new onError and stall the chain.
+  const sources: { url: string; inset: number; rounded: string }[] = [];
+
   // 1. Direct Index Logo (e.g. BSE India official favicon)
-  if (stage === 0 && indexConfig?.logoUrl) {
-    return (
-      <div
-        className={`rounded bg-[var(--bg-card)] border border-[var(--border)] overflow-hidden flex items-center justify-center shrink-0 ${className}`}
-        style={{ width: size, height: size }}
-      >
-        <img
-          src={indexConfig.logoUrl}
-          alt={name || symbol}
-          width={size - 4}
-          height={size - 4}
-          onError={handleError}
-          className="object-contain rounded-[2px]"
-          loading="lazy"
-        />
-      </div>
-    );
+  if (indexConfig?.logoUrl) {
+    sources.push({ url: indexConfig.logoUrl, inset: 4, rounded: "rounded-[2px]" });
   }
 
   // 2. Crypto Official Coin Icons (CoinCap high-resolution 2x icons)
-  // The crypto icon is tried once: at stage 0, or at stage 1 after a direct index
-  // logo failed. Retrying it would render the same src, which fires no new onError.
-  const cryptoStage = indexConfig?.logoUrl ? 1 : 0;
-  if (stage === cryptoStage && isCrypto && cryptoCode) {
-    const cryptoIconUrl = `https://assets.coincap.io/assets/icons/${encodeURIComponent(
-      cryptoCode
-    )}@2x.png`;
-
-    return (
-      <div
-        className={`rounded bg-[var(--bg-card)] border border-[var(--border)] overflow-hidden flex items-center justify-center shrink-0 ${className}`}
-        style={{ width: size, height: size }}
-      >
-        <img
-          src={cryptoIconUrl}
-          alt={name || symbol}
-          width={size - 2}
-          height={size - 2}
-          onError={handleError}
-          className="object-contain rounded-full"
-          loading="lazy"
-        />
-      </div>
-    );
+  if (isCrypto && cryptoCode) {
+    sources.push({
+      url: `https://assets.coincap.io/assets/icons/${encodeURIComponent(cryptoCode)}@2x.png`,
+      inset: 2,
+      rounded: "rounded-full",
+    });
   }
 
   // 3. Google Favicon CDN via verified company / index domain
-  if (stage <= 2 && resolvedDomain) {
-    const googleFaviconUrl = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(
-      resolvedDomain
-    )}&sz=128`;
-
-    return (
-      <div
-        className={`rounded bg-[var(--bg-card)] border border-[var(--border)] overflow-hidden flex items-center justify-center shrink-0 ${className}`}
-        style={{ width: size, height: size }}
-      >
-        <img
-          src={googleFaviconUrl}
-          alt={name || symbol}
-          width={size - 4}
-          height={size - 4}
-          onError={handleError}
-          className="object-contain rounded-[2px]"
-          loading="lazy"
-        />
-      </div>
-    );
+  if (resolvedDomain) {
+    sources.push({
+      url: `https://www.google.com/s2/favicons?domain=${encodeURIComponent(resolvedDomain)}&sz=128`,
+      inset: 4,
+      rounded: "rounded-[2px]",
+    });
   }
 
   // 4. Parqet Financial Symbol CDN
-  if (stage <= 3 && cleanSym && !cleanSym.startsWith("^")) {
-    const parqetSymbolUrl = `https://assets.parqet.com/logos/symbol/${encodeURIComponent(
-      cleanSym.split(".")[0]
-    )}`;
+  if (cleanSym && !cleanSym.startsWith("^")) {
+    sources.push({
+      url: `https://assets.parqet.com/logos/symbol/${encodeURIComponent(cleanSym.split(".")[0])}`,
+      inset: 4,
+      rounded: "rounded-[2px]",
+    });
+  }
 
+  const source = sources[stage];
+  if (source) {
     return (
       <div
         className={`rounded bg-[var(--bg-card)] border border-[var(--border)] overflow-hidden flex items-center justify-center shrink-0 ${className}`}
         style={{ width: size, height: size }}
       >
         <img
-          src={parqetSymbolUrl}
+          key={source.url}
+          src={source.url}
           alt={name || symbol}
-          width={size - 4}
-          height={size - 4}
+          width={size - source.inset}
+          height={size - source.inset}
           onError={handleError}
-          className="object-contain rounded-[2px]"
+          className={`object-contain ${source.rounded}`}
           loading="lazy"
         />
       </div>
