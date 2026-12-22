@@ -156,7 +156,10 @@ export function TickerLogo({
   }
 
   // 2. Crypto Official Coin Icons (CoinCap high-resolution 2x icons)
-  if (stage <= 1 && isCrypto && cryptoCode) {
+  // The crypto icon is tried once: at stage 0, or at stage 1 after a direct index
+  // logo failed. Retrying it would render the same src, which fires no new onError.
+  const cryptoStage = indexConfig?.logoUrl ? 1 : 0;
+  if (stage === cryptoStage && isCrypto && cryptoCode) {
     const cryptoIconUrl = `https://assets.coincap.io/assets/icons/${encodeURIComponent(
       cryptoCode
     )}@2x.png`;
