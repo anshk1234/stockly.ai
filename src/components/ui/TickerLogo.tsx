@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import { logoProgressKey, nextLogoStage, syncLogoProgress } from "@/lib/logo-fallback.mjs";
 
 // Standard domain lookup for common symbols when assetProfile domain is not yet loaded
 const DOMAIN_MAP: Record<string, string> = {
@@ -44,6 +45,8 @@ const DOMAIN_MAP: Record<string, string> = {
   SOL: "solana.com",
   "XRP-USD": "ripple.com",
   XRP: "ripple.com",
+  "XNO-USD": "nano.org",
+  XNO: "nano.org",
   "DOGE-USD": "dogecoin.com",
   DOGE: "dogecoin.com",
   "ADA-USD": "cardano.org",
@@ -106,7 +109,7 @@ export function TickerLogo({
   const cleanSym = symbol?.toUpperCase() || "";
   const isCrypto =
     cleanSym.endsWith("-USD") ||
-    ["BTC", "ETH", "SOL", "XRP", "DOGE", "ADA", "BNB", "USDT"].includes(cleanSym);
+    ["BTC", "ETH", "SOL", "XRP", "XNO", "DOGE", "ADA", "BNB", "USDT"].includes(cleanSym);
   const cryptoCode = cleanSym.split("-")[0].toLowerCase();
 
   const indexConfig = INDEX_MAP[cleanSym];
@@ -117,108 +120,81 @@ export function TickerLogo({
     DOMAIN_MAP[cleanSym] ||
     DOMAIN_MAP[cleanSym.split(".")[0]];
 
-  // Stage 0:
-  // - If index with direct logoUrl: load directly
-  // - If crypto: load dedicated CoinCap high-res icon
-  // - If stock with domain: load Google Favicon
-  // - Otherwise: Parqet / fallback
-  const [stage, setStage] = useState<number>(0);
-
-  const handleError = () => {
-    setStage((prev) => prev + 1);
-  };
-
   // Derive initial for fallback monogram
   const initial =
     cleanSym.replace(/[^A-Z]/g, "").slice(0, 2) ||
     (name ? name.slice(0, 1).toUpperCase() : "$");
 
+  // Each logo source gets exactly one stage, in order, counting only the
+  // sources that apply to this symbol. A failed load (onError) advances the
+  // stage to the next distinct URL, so every source is tried once and the
+  // monogram is always reachable: re-rendering the same src would fire no
+  // new onError and stall the chain.
+  const sources: { url: string; inset: number; rounded: string }[] = [];
+
   // 1. Direct Index Logo (e.g. BSE India official favicon)
-  if (stage === 0 && indexConfig?.logoUrl) {
-    return (
-      <div
-        className={`rounded bg-[var(--bg-card)] border border-[var(--border)] overflow-hidden flex items-center justify-center shrink-0 ${className}`}
-        style={{ width: size, height: size }}
-      >
-        <img
-          src={indexConfig.logoUrl}
-          alt={name || symbol}
-          width={size - 4}
-          height={size - 4}
-          onError={handleError}
-          className="object-contain rounded-[2px]"
-          loading="lazy"
-        />
-      </div>
-    );
+  if (indexConfig?.logoUrl) {
+    sources.push({ url: indexConfig.logoUrl, inset: 4, rounded: "rounded-[2px]" });
   }
 
   // 2. Crypto Official Coin Icons (CoinCap high-resolution 2x icons)
-  if (stage <= 1 && isCrypto && cryptoCode) {
-    const cryptoIconUrl = `https://assets.coincap.io/assets/icons/${encodeURIComponent(
-      cryptoCode
-    )}@2x.png`;
-
-    return (
-      <div
-        className={`rounded bg-[var(--bg-card)] border border-[var(--border)] overflow-hidden flex items-center justify-center shrink-0 ${className}`}
-        style={{ width: size, height: size }}
-      >
-        <img
-          src={cryptoIconUrl}
-          alt={name || symbol}
-          width={size - 2}
-          height={size - 2}
-          onError={handleError}
-          className="object-contain rounded-full"
-          loading="lazy"
-        />
-      </div>
-    );
+  if (isCrypto && cryptoCode) {
+    sources.push({
+      url: `https://assets.coincap.io/assets/icons/${encodeURIComponent(cryptoCode)}@2x.png`,
+      inset: 2,
+      rounded: "rounded-full",
+    });
   }
 
   // 3. Google Favicon CDN via verified company / index domain
-  if (stage <= 2 && resolvedDomain) {
-    const googleFaviconUrl = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(
-      resolvedDomain
-    )}&sz=128`;
-
-    return (
-      <div
-        className={`rounded bg-[var(--bg-card)] border border-[var(--border)] overflow-hidden flex items-center justify-center shrink-0 ${className}`}
-        style={{ width: size, height: size }}
-      >
-        <img
-          src={googleFaviconUrl}
-          alt={name || symbol}
-          width={size - 4}
-          height={size - 4}
-          onError={handleError}
-          className="object-contain rounded-[2px]"
-          loading="lazy"
-        />
-      </div>
-    );
+  if (resolvedDomain) {
+    sources.push({
+      url: `https://www.google.com/s2/favicons?domain=${encodeURIComponent(resolvedDomain)}&sz=128`,
+      inset: 4,
+      rounded: "rounded-[2px]",
+    });
   }
 
   // 4. Parqet Financial Symbol CDN
-  if (stage <= 3 && cleanSym && !cleanSym.startsWith("^")) {
-    const parqetSymbolUrl = `https://assets.parqet.com/logos/symbol/${encodeURIComponent(
-      cleanSym.split(".")[0]
-    )}`;
+  if (cleanSym && !cleanSym.startsWith("^")) {
+    sources.push({
+      url: `https://assets.parqet.com/logos/symbol/${encodeURIComponent(cleanSym.split(".")[0])}`,
+      inset: 4,
+      rounded: "rounded-[2px]",
+    });
+  }
 
+  // Fallback progress belongs to this ticker and its exact list of sources. A
+  // reused component (rows keyed by index) that gets another ticker, or comes
+  // back to an earlier one, starts again at that ticker's first source.
+  const progressKey = logoProgressKey(symbol, sources.map((s) => s.url));
+  const [progress, setProgress] = useState<{ key: string; stage: number }>({ key: progressKey, stage: 0 });
+  const current = syncLogoProgress(progress, progressKey);
+  if (current !== progress) {
+    // Adjusting state while rendering: React re-renders before committing.
+    setProgress(current);
+  }
+  const stage = current.stage;
+
+  const handleError = () => {
+    setProgress((prev) => nextLogoStage(prev, progressKey));
+  };
+
+  const source = sources[stage];
+  if (source) {
     return (
       <div
         className={`rounded bg-[var(--bg-card)] border border-[var(--border)] overflow-hidden flex items-center justify-center shrink-0 ${className}`}
         style={{ width: size, height: size }}
       >
         <img
-          src={parqetSymbolUrl}
+          key={source.url}
+          src={source.url}
           alt={name || symbol}
-          width={size - 4}
-          height={size - 4}
+          width={size - source.inset}
+          height={size - source.inset}
           onError={handleError}
-          className="object-contain rounded-[2px]"
+          className={`object-contain ${source.rounded}`}
           loading="lazy"
         />
       </div>
