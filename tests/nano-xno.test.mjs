@@ -22,8 +22,8 @@ test("Nano (XNO) is registered alongside the other cryptocurrencies", () => {
   assert.match(leaderboard, /ALL_EXCHANGES_SYMBOLS\s*=\s*\[[^\]]*"XNO-USD"/s);
 });
 
-test("TickerLogo fallback progress is scoped to the ticker and its sources", async () => {
-  const { logoProgressKey, syncLogoProgress, nextLogoStage } = await import("../src/lib/logo-fallback.ts");
+test("logo-fallback helpers scope progress to the ticker and its sources", async () => {
+  const { logoProgressKey, syncLogoProgress, nextLogoStage } = await import("../src/lib/logo-fallback.mjs");
   const favicon = "https://www.google.com/s2/favicons?domain=nseindia.com&sz=128";
   const a = logoProgressKey("ICICIBANK.NS", ["https://g/icici", "https://p/ICICIBANK"]);
   const b = logoProgressKey("TATAPOWER.NS", ["https://g/tata", "https://p/TATAPOWER"]);
@@ -51,4 +51,15 @@ test("TickerLogo fallback progress is scoped to the ticker and its sources", asy
   // Same key: the progress object is kept, so the component does not re-set it.
   const same = { key: a, stage: 1 };
   assert.equal(syncLogoProgress(same, a), same);
+});
+
+test("TickerLogo takes its fallback progress from the logo-fallback helpers", () => {
+  // The helpers above only protect TickerLogo if it uses them: keyed on the
+  // symbol, synced on every render, advanced on error.
+  const tickerLogo = read("src/components/ui/TickerLogo.tsx");
+  assert.match(tickerLogo, /logoProgressKey\(symbol, sources\.map\(/);
+  assert.match(tickerLogo, /const current = syncLogoProgress\(progress, progressKey\);/);
+  assert.match(tickerLogo, /if \(current !== progress\) \{\s*(\/\/[^\n]*\n\s*)*setProgress\(current\);/);
+  assert.match(tickerLogo, /setProgress\(\(prev\) => nextLogoStage\(prev, progressKey\)\)/);
+  assert.match(tickerLogo, /const stage = current\.stage;/);
 });

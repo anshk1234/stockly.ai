@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { logoProgressKey, nextLogoStage, syncLogoProgress, type LogoProgress } from "@/lib/logo-fallback";
+import { logoProgressKey, nextLogoStage, syncLogoProgress } from "@/lib/logo-fallback.mjs";
 
 // Standard domain lookup for common symbols when assetProfile domain is not yet loaded
 const DOMAIN_MAP: Record<string, string> = {
@@ -168,7 +168,7 @@ export function TickerLogo({
   // reused component (rows keyed by index) that gets another ticker, or comes
   // back to an earlier one, starts again at that ticker's first source.
   const progressKey = logoProgressKey(symbol, sources.map((s) => s.url));
-  const [progress, setProgress] = useState<LogoProgress>({ key: progressKey, stage: 0 });
+  const [progress, setProgress] = useState<{ key: string; stage: number }>({ key: progressKey, stage: 0 });
   const current = syncLogoProgress(progress, progressKey);
   if (current !== progress) {
     // Adjusting state while rendering: React re-renders before committing.
