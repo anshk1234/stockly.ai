@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import { logoProgressKey, nextLogoStage, syncLogoProgress, type LogoProgress } from "@/lib/logo-fallback";
 
 // Standard domain lookup for common symbols when assetProfile domain is not yet loaded
 const DOMAIN_MAP: Record<string, string> = {
@@ -163,21 +164,20 @@ export function TickerLogo({
     });
   }
 
-  // Fallback progress belongs to this exact list of sources. A reused
-  // component (rows keyed by index) that gets another ticker starts again at
-  // its first source instead of inheriting the previous ticker's stage.
-  const sourcesKey = sources.map((s) => s.url).join("|");
-  const [progress, setProgress] = useState<{ key: string; stage: number }>({
-    key: sourcesKey,
-    stage: 0,
-  });
-  const stage = progress.key === sourcesKey ? progress.stage : 0;
+  // Fallback progress belongs to this ticker and its exact list of sources. A
+  // reused component (rows keyed by index) that gets another ticker, or comes
+  // back to an earlier one, starts again at that ticker's first source.
+  const progressKey = logoProgressKey(symbol, sources.map((s) => s.url));
+  const [progress, setProgress] = useState<LogoProgress>({ key: progressKey, stage: 0 });
+  const current = syncLogoProgress(progress, progressKey);
+  if (current !== progress) {
+    // Adjusting state while rendering: React re-renders before committing.
+    setProgress(current);
+  }
+  const stage = current.stage;
 
   const handleError = () => {
-    setProgress((prev) => ({
-      key: sourcesKey,
-      stage: (prev.key === sourcesKey ? prev.stage : 0) + 1,
-    }));
+    setProgress((prev) => nextLogoStage(prev, progressKey));
   };
 
   const source = sources[stage];
