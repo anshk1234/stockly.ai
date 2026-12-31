@@ -160,7 +160,7 @@ export function HistoricalDataView({ stock, onSwitchTab }: HistoricalDataViewPro
     // Filter Extended Hours for intraday equities (skip filtering for crypto)
     if (isIntraday && !extendedHours && !isCrypto) {
       filtered = filtered.filter((c) =>
-        isRegularSessionCandle(c.timestamp, targetTz, isIndia)
+        isRegularSessionCandle(c.timestamp, targetTz, isIndia, stock.symbol)
       );
     }
 
@@ -202,7 +202,7 @@ export function HistoricalDataView({ stock, onSwitchTab }: HistoricalDataViewPro
 
     // Reverse chronological order (latest candle on top)
     return filtered.slice().reverse();
-  }, [candles, loadedRange, selectedRange, isIntraday, extendedHours, isCrypto, priceInterval, targetTz, isIndia]);
+  }, [candles, loadedRange, selectedRange, isIntraday, extendedHours, isCrypto, priceInterval, targetTz, isIndia, stock.symbol]);
 
   // Pagination slices
   const totalPages = Math.max(1, Math.ceil(processedCandles.length / ROWS_PER_PAGE));
