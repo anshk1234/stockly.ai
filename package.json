@@ -16,7 +16,6 @@
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "tailwind-merge": "^3.7.0",
-    "trading-sessions": "^0.1.0",
     "yahoo-finance2": "^4.0.5"
   },
   "devDependencies": {

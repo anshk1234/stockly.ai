@@ -1,7 +1,5 @@
 "use client";
 
-import { isRegularSessionCandle } from "@/lib/regularSessionFilter";
-
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import {
   Calendar,
@@ -159,9 +157,29 @@ export function HistoricalDataView({ stock, onSwitchTab }: HistoricalDataViewPro
 
     // Filter Extended Hours for intraday equities (skip filtering for crypto)
     if (isIntraday && !extendedHours && !isCrypto) {
-      filtered = filtered.filter((c) =>
-        isRegularSessionCandle(c.timestamp, targetTz, isIndia, stock.symbol)
-      );
+      filtered = filtered.filter((c) => {
+        try {
+          const parts = new Intl.DateTimeFormat("en-US", {
+            timeZone: targetTz,
+            hourCycle: "h23",
+            hour: "numeric",
+            minute: "numeric",
+          }).formatToParts(new Date(c.timestamp));
+
+          const hourStr = parts.find((p) => p.type === "hour")?.value || "0";
+          const minStr = parts.find((p) => p.type === "minute")?.value || "0";
+          const totalMins = parseInt(hourStr, 10) * 60 + parseInt(minStr, 10);
+
+          if (isIndia) {
+            // NSE regular session: 9:15 AM to 3:30 PM (555 to 930 mins)
+            return totalMins >= 555 && totalMins <= 930;
+          }
+          // US regular session: 9:30 AM to 4:00 PM local (570 to 960 mins)
+          return totalMins >= 570 && totalMins <= 960;
+        } catch {
+          return true;
+        }
+      });
     }
 
     // Resample intraday intervals (5m, 15m, 30m)
@@ -202,7 +220,7 @@ export function HistoricalDataView({ stock, onSwitchTab }: HistoricalDataViewPro
 
     // Reverse chronological order (latest candle on top)
     return filtered.slice().reverse();
-  }, [candles, loadedRange, selectedRange, isIntraday, extendedHours, isCrypto, priceInterval, targetTz, isIndia, stock.symbol]);
+  }, [candles, loadedRange, selectedRange, isIntraday, extendedHours, isCrypto, priceInterval, targetTz, isIndia]);
 
   // Pagination slices
   const totalPages = Math.max(1, Math.ceil(processedCandles.length / ROWS_PER_PAGE));
