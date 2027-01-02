@@ -82,9 +82,11 @@ export function SubHeader({
             <button
               onClick={(e) => {
                 e.stopPropagation();
-                setDropdownOpen((prev) => !prev);
                 if (activeTab !== "Markets") {
                   onTabChange("Markets");
+                  setDropdownOpen(false);
+                } else {
+                  setDropdownOpen((prev) => !prev);
                 }
               }}
               className={`flex items-center gap-1.5 px-2.5 py-1 text-[13px] font-[var(--weight-medium)] rounded-md transition-colors ${
