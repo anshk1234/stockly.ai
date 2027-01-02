@@ -50,6 +50,7 @@ interface CompareAsset {
   change: number;
   changePercent: number;
   candles: CandlePoint[];
+  previousClose: number;
   color: string;
 }
 
@@ -195,7 +196,11 @@ export function InteractiveStockChart({
         const data = await res.json();
         if (data.candles && data.candles.length > 0) {
           setCompareAssets((prev) =>
-            prev.map((a) => (a.symbol === asset.symbol ? { ...a, candles: data.candles } : a))
+            prev.map((a) =>
+              a.symbol === asset.symbol
+                ? { ...a, candles: data.candles, previousClose: data.previousClose ?? 0 }
+                : a
+            )
           );
         }
       } catch (err) {
@@ -264,6 +269,7 @@ export function InteractiveStockChart({
                 change: stock?.change ?? 0,
                 changePercent: stock?.changePercent ?? 0,
                 candles: fetchedCandles,
+                previousClose: chartRes.previousClose ?? 0,
                 color: assignedColor,
               };
               return newAsset;
@@ -324,6 +330,7 @@ export function InteractiveStockChart({
         change: stock?.change ?? targetChange ?? 0,
         changePercent: stock?.changePercent ?? targetChangePct ?? 0,
         candles: fetchedCandles,
+        previousClose: chartRes.previousClose ?? 0,
         color: assignedColor,
       };
 
@@ -358,8 +365,9 @@ export function InteractiveStockChart({
   const activePrice = activeCandle ? activeCandle.close : initialPrice;
   const isHovering = hoverIndex !== null;
 
+  // initialChange is today's change, so YTD is always measured from last year's close
   const effectiveChange = activeCandle
-    ? isHovering
+    ? isHovering || currentRange === "YTD"
       ? activeCandle.close - previousClose
       : initialChange
     : initialChange;
@@ -460,7 +468,9 @@ export function InteractiveStockChart({
       return null;
     }
 
-    const baseFirst = visibleCandles[0]?.close || 1;
+    // Like the header, YTD measures from last year's close unless the chart is zoomed
+    const fromLastYear = currentRange === "YTD" && !viewWindow;
+    const baseFirst = (fromLastYear && previousClose) || visibleCandles[0]?.close || 1;
     const basePoints = visibleCandles.map((c, i) => {
       const time = new Date(c.date || c.timestamp || 0).getTime();
       const pctReturn = ((c.close - baseFirst) / baseFirst) * 100;
@@ -468,13 +478,13 @@ export function InteractiveStockChart({
     });
 
     const compSeries = compareAssets.map((asset) => {
-      const cFirst = asset.candles[0]?.close || 1;
+      const cFirst = (fromLastYear && asset.previousClose) || asset.candles[0]?.close || 1;
       const pts = asset.candles.map((c, i) => {
         const time = new Date(c.date || c.timestamp || 0).getTime();
         const pctReturn = ((c.close - cFirst) / cFirst) * 100;
         return { time, close: c.close, pctReturn, candle: c, index: i };
       });
-      return { asset, points: pts };
+      return { asset, first: cFirst, points: pts };
     });
 
     // Collect all returns to determine global % range
@@ -522,6 +532,7 @@ export function InteractiveStockChart({
     // Build comparison SVG paths
     const compCoords = compSeries.map((s) => ({
       asset: s.asset,
+      first: s.first,
       coords: s.points.map((p, i) => ({
         ...calcXY(p.time, p.pctReturn, i / Math.max(s.points.length - 1, 1)),
         ...p,
@@ -533,6 +544,7 @@ export function InteractiveStockChart({
     const baseLinePath = makePathD(baseCoords);
     const compPaths = compCoords.map((c) => ({
       asset: c.asset,
+      first: c.first,
       linePath: makePathD(c.coords),
       coords: c.coords,
     }));
@@ -546,6 +558,7 @@ export function InteractiveStockChart({
     });
 
     return {
+      baseFirst,
       baseCoords,
       baseLinePath,
       compPaths,
@@ -555,7 +568,7 @@ export function InteractiveStockChart({
       maxTime,
       timeSpan,
     };
-  }, [isComparing, visibleCandles, compareAssets, padding, chartWidth, chartHeight]);
+  }, [isComparing, visibleCandles, compareAssets, currentRange, viewWindow, previousClose, padding, chartWidth, chartHeight]);
 
   // Single asset points
   const points = useMemo(() => {
@@ -689,6 +702,14 @@ export function InteractiveStockChart({
     const count = Math.min(6, Math.max(2, Math.floor(chartWidth / 110)));
     const ticks = [];
     const step = (visibleCandles.length - 1) / (count - 1);
+    // Early in the year every YTD tick is in the same month, so name the day too
+    const ytdSpanMs =
+      currentRange === "YTD"
+        ? visibleCandles[visibleCandles.length - 1].timestamp - visibleCandles[0].timestamp
+        : Infinity;
+    const isShortYtd = ytdSpanMs < 60 * 24 * 60 * 60 * 1000;
+    // All in one day, so the date alone would repeat on every tick
+    const isOneDayYtd = ytdSpanMs < 24 * 60 * 60 * 1000;
 
     for (let i = 0; i < count; i++) {
       const idx = Math.min(Math.round(i * step), visibleCandles.length - 1);
@@ -699,13 +720,13 @@ export function InteractiveStockChart({
       const date = new Date(candle.date || candle.timestamp);
 
       let label = "";
-      if (currentRange === "1D") {
+      if (currentRange === "1D" || isOneDayYtd) {
         label = date.toLocaleTimeString("en-US", {
           hour: "numeric",
           minute: "2-digit",
           hour12: true,
         });
-      } else if (currentRange === "5D" || currentRange === "1M") {
+      } else if (currentRange === "5D" || currentRange === "1M" || isShortYtd) {
         label = date.toLocaleDateString("en-US", {
           month: "short",
           day: "numeric",
@@ -788,7 +809,7 @@ export function InteractiveStockChart({
     const lMonth = last.toLocaleString("en-US", { month: "short" });
     const year = last.getFullYear();
 
-    if (currentRange === "1D") {
+    if (currentRange === "1D" || first.toDateString() === last.toDateString()) {
       return last.toLocaleDateString("en-US", {
         month: "short",
         day: "numeric",
@@ -1645,7 +1666,7 @@ export function InteractiveStockChart({
                 : comparisonData.baseCoords[comparisonData.baseCoords.length - 1];
               const p = basePt ? basePt.close : activePrice;
               const r = basePt ? basePt.pctReturn : effectiveChangePercent;
-              const nominal = basePt && visibleCandles[0] ? basePt.close - visibleCandles[0].close : effectiveChange;
+              const nominal = basePt ? basePt.close - comparisonData.baseFirst : effectiveChange;
 
               return (
                 <div className="flex items-center justify-between p-2.5 rounded-xl bg-white/[0.03] border border-white/5 hover:bg-white/[0.06] transition-colors">
@@ -1690,15 +1711,14 @@ export function InteractiveStockChart({
             })()}
 
             {/* Comparison Assets Rows */}
-            {comparisonData.compPaths.map(({ asset, coords }) => {
+            {comparisonData.compPaths.map(({ asset, first, coords }) => {
               const matched = activeCompHover
                 ? activeCompHover.comps.find((c) => c.asset.symbol === asset.symbol)?.matched
                 : coords[coords.length - 1];
 
               const p = matched ? matched.close : asset.price;
               const r = matched ? matched.pctReturn : asset.changePercent;
-              const firstClose = asset.candles[0]?.close || p;
-              const nominal = matched ? matched.close - firstClose : asset.change;
+              const nominal = matched ? matched.close - first : asset.change;
 
               return (
                 <div

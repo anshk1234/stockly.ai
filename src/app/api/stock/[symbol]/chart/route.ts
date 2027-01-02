@@ -18,14 +18,15 @@ export async function GET(
 
   try {
     const data = await getStockChart(decodeURIComponent(symbol).toUpperCase(), range);
+    const { resolution } = data;
     const cacheHeader =
-      range === "1D"
+      resolution === "1D"
         ? "public, max-age=60, s-maxage=60, stale-while-revalidate=120"
-        : range === "5D"
+        : resolution === "5D"
         ? "public, max-age=600, s-maxage=600, stale-while-revalidate=1200"
-        : range === "1M"
+        : resolution === "1M"
         ? "public, max-age=14400, s-maxage=14400, stale-while-revalidate=28800"
-        : range === "6M" || range === "YTD"
+        : resolution === "6M"
         ? "public, max-age=43200, s-maxage=43200, stale-while-revalidate=86400"
         : "public, max-age=86400, s-maxage=86400, stale-while-revalidate=172800";
 

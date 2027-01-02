@@ -37,11 +37,12 @@ class MemoryCache {
   }
 
   /**
-   * Helper that fetches data with caching
+   * Helper that fetches data with caching. Pass a function when the TTL
+   * depends on what was fetched.
    */
   async getOrSet<T>(
     key: string,
-    ttlSeconds: number,
+    ttlSeconds: number | ((fresh: T) => number),
     fetcher: () => Promise<T>
   ): Promise<T> {
     const cached = this.get<T>(key);
@@ -52,7 +53,7 @@ class MemoryCache {
     const fresh = await fetcher();
     // Only cache valid data
     if (fresh !== null && fresh !== undefined) {
-      this.set(key, fresh, ttlSeconds);
+      this.set(key, fresh, typeof ttlSeconds === "function" ? ttlSeconds(fresh) : ttlSeconds);
     }
     return fresh;
   }

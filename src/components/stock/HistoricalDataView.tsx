@@ -149,6 +149,11 @@ export function HistoricalDataView({ stock, onSwitchTab }: HistoricalDataViewPro
 
   const isIntraday = selectedRange === "1D" || selectedRange === "5D";
   const isHourly1M = selectedRange === "1M";
+  // Early in the year YTD has several candles a day, which need a time to tell them apart
+  const isIntradayYtd =
+    selectedRange === "YTD" &&
+    candles.length > 1 &&
+    candles[1].timestamp - candles[0].timestamp < 12 * 60 * 60 * 1000;
 
   // Filter & Resample candles based on options
   const processedCandles = useMemo(() => {
@@ -215,7 +220,7 @@ export function HistoricalDataView({ stock, onSwitchTab }: HistoricalDataViewPro
 
   const formatTimestamp = (timestamp: number, isFirstRow: boolean) => {
     const d = new Date(timestamp);
-    if (!isIntraday && !isHourly1M) {
+    if (!isIntraday && !isHourly1M && !isIntradayYtd) {
       return d.toLocaleDateString("en-US", {
         month: "short",
         day: "numeric",
