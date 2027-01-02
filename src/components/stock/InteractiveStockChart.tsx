@@ -118,7 +118,7 @@ export function InteractiveStockChart({
   const comparePopoverRef = useRef<HTMLDivElement>(null);
 
   // Zoom and Pan States
-  const [viewWindow, setViewWindow] = useState<{ start: number; end: number } | null>(null);
+  const [viewWindow, setViewWindow] = useState<ViewWindow | null>(null);
   const [isPanning, setIsPanning] = useState(false);
   const panStartRef = useRef<{ clientX: number; window: { start: number; end: number } } | null>(null);
 
@@ -245,13 +245,14 @@ export function InteractiveStockChart({
   const [loadedCompareKey, setLoadedCompareKey] = useState("");
 
   useEffect(() => {
+    // Also drops a load still running when the list becomes empty
+    const currentRequestId = ++loadRequestIdRef.current;
+
     if (!defaultCompareKey) {
       setCompareAssets([]);
       setLoadedCompareKey("");
       return;
     }
-
-    const currentRequestId = ++loadRequestIdRef.current;
 
     async function loadDefaultComparisons() {
       const symbolsToLoad = (defaultCompareSymbols || [])
@@ -412,12 +413,15 @@ export function InteractiveStockChart({
   const chartHeight = height - padding.top - padding.bottom;
   const chartWidth = Math.max(300, containerWidth - padding.left - padding.right);
 
-  // Zoom keeping the candle at `ratio` (0 = left edge, 1 = right edge) in place
+  // Zoom keeping the point at `ratio` (0 = left edge, 1 = right edge) in place
   const candleCount = candles?.length ?? 0;
   const canZoom = candleCount >= 6;
+  // The comparison axis is linear in time, so its zoom is anchored to a time, not to a candle
+  const zoomTimes = useMemo(() => (isComparing && candles ? candles.map(candleTime) : undefined), [isComparing, candles]);
   const zoomBy = useCallback(
-    (factor: number, ratio: number) => setViewWindow((prev) => zoomWindow(prev, candleCount, factor, ratio)),
-    [candleCount]
+    (factor: number, ratio: number) =>
+      setViewWindow((prev) => zoomWindow(prev, candleCount, factor, ratio, zoomTimes)),
+    [candleCount, zoomTimes]
   );
 
   // Mouse Wheel Zoom anchored at pointer location
@@ -1852,13 +1856,24 @@ function sliceToWindow(candles: CandlePoint[], start: number, end: number) {
 const nearestIndex = (coords: { x: number }[], x: number) =>
   coords.reduce((best, c, i) => (Math.abs(c.x - x) < Math.abs(coords[best].x - x) ? i : best), 0);
 
-/** The next zoom window, or null when everything is visible */
+interface ViewWindow {
+  start: number;
+  end: number;
+  /** The time a zoom is holding at `ratio`, kept while the pointer stays there */
+  anchor?: { ratio: number; time: number };
+}
+
+/**
+ * The next zoom window, or null when everything is visible. With `times`, the window is placed
+ * so the time at `ratio` stays there, which gaps (nights, weekends) would otherwise shift.
+ */
 function zoomWindow(
-  current: { start: number; end: number } | null,
+  current: ViewWindow | null,
   total: number,
   factor: number,
-  ratio: number
-): { start: number; end: number } | null {
+  ratio: number,
+  times?: number[]
+): ViewWindow | null {
   const maxSpan = total - 1;
   const { start, end } = current ?? { start: 0, end: maxSpan };
   const span = end - start;
@@ -1866,8 +1881,16 @@ function zoomWindow(
   if (newSpan >= maxSpan) return null;
 
   const newStart = Math.round(start + ratio * (span - newSpan));
-  const clampedStart = Math.max(0, Math.min(maxSpan - newSpan, newStart));
-  return { start: clampedStart, end: clampedStart + newSpan };
+  let clampedStart = Math.max(0, Math.min(maxSpan - newSpan, newStart));
+  if (!times) return { start: clampedStart, end: clampedStart + newSpan };
+
+  const held = current?.anchor;
+  const time = held?.ratio === ratio ? held.time : times[start] + ratio * (times[end] - times[start]);
+  const shift = (s: number) => Math.abs((time - times[s]) / (times[s + newSpan] - times[s]) - ratio);
+  for (let s = 0; s <= maxSpan - newSpan; s++) {
+    if (shift(s) < shift(clampedStart)) clampedStart = s;
+  }
+  return { start: clampedStart, end: clampedStart + newSpan, anchor: { ratio, time } };
 }
 
 // Utility for smooth SVG path rendering in comparison mode
