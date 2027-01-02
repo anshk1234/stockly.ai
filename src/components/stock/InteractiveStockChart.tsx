@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useRef, useMemo, useEffect } from "react";
+import React, { useState, useRef, useMemo, useEffect, useCallback } from "react";
 import {
   Calendar,
   LineChart as LineChartIcon,
@@ -13,6 +13,8 @@ import {
   ArrowDownRight,
   Loader2,
   RotateCcw,
+  Plus,
+  Minus,
   Search,
   X,
   Check,
@@ -50,6 +52,8 @@ interface CompareAsset {
   change: number;
   changePercent: number;
   candles: CandlePoint[];
+  /** The range the candles were fetched with, see compareFetchRange */
+  loadedRange: TimeRange;
   previousClose: number;
   color: string;
 }
@@ -181,33 +185,46 @@ export function InteractiveStockChart({
     return () => clearTimeout(timer);
   }, [compareSearch]);
 
-  // Ref to always access latest compareAssets inside timeframe changes
-  const compareAssetsRef = useRef(compareAssets);
-  useEffect(() => {
-    compareAssetsRef.current = compareAssets;
-  }, [compareAssets]);
+  // Refetch every compare asset whose candles don't belong to the current timeframe
+  const staleCompareKey = compareAssets
+    .filter((a) => a.loadedRange !== compareFetchRange(a.symbol, symbol, currentRange))
+    .map((a) => a.symbol)
+    .join(",");
 
-  // When timeframe range changes, sync-refresh compare assets' charts
   useEffect(() => {
-    if (compareAssetsRef.current.length === 0) return;
-    compareAssetsRef.current.forEach(async (asset) => {
-      try {
-        const res = await fetch(`/api/stock/${encodeURIComponent(asset.symbol)}/chart?range=${currentRange}`);
-        const data = await res.json();
-        if (data.candles && data.candles.length > 0) {
-          setCompareAssets((prev) =>
-            prev.map((a) =>
-              a.symbol === asset.symbol
-                ? { ...a, candles: data.candles, previousClose: data.previousClose ?? 0 }
-                : a
-            )
-          );
-        }
-      } catch (err) {
-        console.error("Failed to sync comparison candles:", err);
-      }
-    });
-  }, [currentRange]);
+    if (!staleCompareKey) return;
+    let cancelled = false;
+
+    async function syncComparisons() {
+      const synced = await Promise.all(
+        staleCompareKey.split(",").map(async (sym) => {
+          const loadedRange = compareFetchRange(sym, symbol, currentRange);
+          try {
+            const res = await fetch(`/api/stock/${encodeURIComponent(sym)}/chart?range=${loadedRange}`);
+            const data = await res.json();
+            return { sym, loadedRange, candles: data.candles || [], previousClose: data.previousClose ?? 0 };
+          } catch (err) {
+            console.error("Failed to sync comparison candles:", err);
+            return { sym, loadedRange, candles: [], previousClose: 0 };
+          }
+        })
+      );
+      if (cancelled) return;
+      setCompareAssets((prev) =>
+        prev.map((a) => {
+          const fresh = synced.find((s) => s.sym === a.symbol);
+          return fresh
+            ? { ...a, candles: fresh.candles, loadedRange: fresh.loadedRange, previousClose: fresh.previousClose }
+            : a;
+        })
+      );
+    }
+
+    syncComparisons();
+    return () => {
+      cancelled = true;
+    };
+  }, [staleCompareKey, symbol, currentRange]);
 
   // Auto-initialize comparison mode when defaultCompareSymbols are provided (e.g. in WatchlistView)
   const currentRangeRef = useRef(currentRange);
@@ -225,10 +242,12 @@ export function InteractiveStockChart({
   }, [defaultCompareSymbols, symbol]);
 
   const loadRequestIdRef = useRef(0);
+  const [loadedCompareKey, setLoadedCompareKey] = useState("");
 
   useEffect(() => {
     if (!defaultCompareKey) {
       setCompareAssets([]);
+      setLoadedCompareKey("");
       return;
     }
 
@@ -249,8 +268,9 @@ export function InteractiveStockChart({
         const loaded = await Promise.all(
           symbolsToLoad.map(async (sym, index) => {
             try {
+              const loadedRange = compareFetchRange(sym, symbol, range);
               const [chartRes, stockRes] = await Promise.all([
-                fetch(`/api/stock/${encodeURIComponent(sym)}/chart?range=${range}`).then((r) => r.json()),
+                fetch(`/api/stock/${encodeURIComponent(sym)}/chart?range=${loadedRange}`).then((r) => r.json()),
                 fetch(`/api/stock/${encodeURIComponent(sym)}`).then((r) => r.json()).catch(() => null),
               ]);
 
@@ -269,6 +289,7 @@ export function InteractiveStockChart({
                 change: stock?.change ?? 0,
                 changePercent: stock?.changePercent ?? 0,
                 candles: fetchedCandles,
+                loadedRange,
                 previousClose: chartRes.previousClose ?? 0,
                 color: assignedColor,
               };
@@ -283,6 +304,7 @@ export function InteractiveStockChart({
         if (loadRequestIdRef.current === currentRequestId) {
           const valid = loaded.filter((a): a is CompareAsset => a !== null && a.candles.length > 0);
           setCompareAssets(valid);
+          setLoadedCompareKey(defaultCompareKey);
         }
       } catch (err) {
         console.error("Failed to load default comparisons:", err);
@@ -312,8 +334,9 @@ export function InteractiveStockChart({
 
     setAddingSymbol(cleanSym);
     try {
+      const loadedRange = compareFetchRange(cleanSym, symbol, currentRange);
       const [chartRes, stockRes] = await Promise.all([
-        fetch(`/api/stock/${encodeURIComponent(cleanSym)}/chart?range=${currentRange}`).then((r) => r.json()),
+        fetch(`/api/stock/${encodeURIComponent(cleanSym)}/chart?range=${loadedRange}`).then((r) => r.json()),
         fetch(`/api/stock/${encodeURIComponent(cleanSym)}`).then((r) => r.json()).catch(() => null),
       ]);
 
@@ -330,6 +353,7 @@ export function InteractiveStockChart({
         change: stock?.change ?? targetChange ?? 0,
         changePercent: stock?.changePercent ?? targetChangePct ?? 0,
         candles: fetchedCandles,
+        loadedRange,
         previousClose: chartRes.previousClose ?? 0,
         color: assignedColor,
       };
@@ -349,6 +373,11 @@ export function InteractiveStockChart({
   };
 
   const isComparing = compareAssets.length > 0;
+
+  // Hold the drawing back until every series is in, so the chart never shows the
+  // single-asset view or a half-loaded comparison first
+  const isPreparingComparison =
+    loadedCompareKey !== defaultCompareKey || (isComparing && (isLoading || staleCompareKey !== ""));
 
   // Compute sliced candles based on zoom window
   const visibleCandles = useMemo(() => {
@@ -383,57 +412,30 @@ export function InteractiveStockChart({
   const chartHeight = height - padding.top - padding.bottom;
   const chartWidth = Math.max(300, containerWidth - padding.left - padding.right);
 
-  // Mouse Wheel Zoom anchored at pointer location (for single asset mode)
+  // Zoom keeping the candle at `ratio` (0 = left edge, 1 = right edge) in place
+  const candleCount = candles?.length ?? 0;
+  const canZoom = candleCount >= 6;
+  const zoomBy = useCallback(
+    (factor: number, ratio: number) => setViewWindow((prev) => zoomWindow(prev, candleCount, factor, ratio)),
+    [candleCount]
+  );
+
+  // Mouse Wheel Zoom anchored at pointer location
   useEffect(() => {
     const container = containerRef.current;
-    if (!container || isComparing) return;
+    if (!container || !canZoom) return;
 
     const handleWheel = (e: WheelEvent) => {
-      if (!candles || candles.length < 6) return;
       e.preventDefault();
-
       const rect = container.getBoundingClientRect();
       const mouseX = e.clientX - rect.left - padding.left;
       const ratio = Math.max(0, Math.min(1, mouseX / chartWidth));
-
-      const total = candles.length;
-      const curStart = viewWindow ? viewWindow.start : 0;
-      const curEnd = viewWindow ? viewWindow.end : total - 1;
-      const curSpan = curEnd - curStart;
-
-      const zoomIn = e.deltaY < 0;
-      const factor = zoomIn ? 0.8 : 1.25;
-
-      const minSpan = Math.min(6, total);
-      const maxSpan = total - 1;
-
-      let newSpan = Math.round(curSpan * factor);
-      newSpan = Math.max(minSpan, Math.min(maxSpan, newSpan));
-
-      if (newSpan >= maxSpan) {
-        setViewWindow(null);
-        return;
-      }
-
-      const anchor = curStart + ratio * curSpan;
-      let newStart = Math.round(anchor - ratio * newSpan);
-      let newEnd = newStart + newSpan;
-
-      if (newStart < 0) {
-        newStart = 0;
-        newEnd = newSpan;
-      }
-      if (newEnd > total - 1) {
-        newEnd = total - 1;
-        newStart = Math.max(0, newEnd - newSpan);
-      }
-
-      setViewWindow({ start: newStart, end: newEnd });
+      zoomBy(e.deltaY < 0 ? 0.8 : 1.25, ratio);
     };
 
     container.addEventListener("wheel", handleWheel, { passive: false });
     return () => container.removeEventListener("wheel", handleWheel);
-  }, [candles, chartWidth, padding.left, viewWindow, isComparing]);
+  }, [canZoom, chartWidth, padding.left, zoomBy]);
 
   // SINGLE ASSET NORMAL PRICE METRICS
   const { minPrice, maxPrice, priceRange, maxVolume } = useMemo(() => {
@@ -472,17 +474,22 @@ export function InteractiveStockChart({
     const fromLastYear = currentRange === "YTD" && !viewWindow;
     const baseFirst = (fromLastYear && previousClose) || visibleCandles[0]?.close || 1;
     const basePoints = visibleCandles.map((c, i) => {
-      const time = new Date(c.date || c.timestamp || 0).getTime();
+      const time = candleTime(c);
       const pctReturn = ((c.close - baseFirst) / baseFirst) * 100;
       return { time, close: c.close, pctReturn, candle: c, index: i };
     });
 
+    // The time axis belongs to the base asset, every other series is cut to it
+    const minTime = basePoints[0].time;
+    const maxTime = basePoints[basePoints.length - 1].time;
+    const timeSpan = maxTime - minTime || 1;
+
     const compSeries = compareAssets.map((asset) => {
-      const cFirst = (fromLastYear && asset.previousClose) || asset.candles[0]?.close || 1;
-      const pts = asset.candles.map((c, i) => {
-        const time = new Date(c.date || c.timestamp || 0).getTime();
-        const pctReturn = ((c.close - cFirst) / cFirst) * 100;
-        return { time, close: c.close, pctReturn, candle: c, index: i };
+      const inWindow = sliceToWindow(asset.candles, minTime, maxTime);
+      const cFirst = (fromLastYear && asset.previousClose) || inWindow[0]?.candle.close || 1;
+      const pts = inWindow.map(({ time, candle }, i) => {
+        const pctReturn = ((candle.close - cFirst) / cFirst) * 100;
+        return { time, close: candle.close, pctReturn, candle, index: i };
       });
       return { asset, first: cFirst, points: pts };
     });
@@ -503,15 +510,6 @@ export function InteractiveStockChart({
     const minPadded = minRet - margin;
     const maxPadded = maxRet + margin;
     const rangePadded = maxPadded - minPadded || 1;
-
-    // Collect all timestamps to build unified time window
-    const allTimes: number[] = [];
-    basePoints.forEach((p) => p.time > 0 && allTimes.push(p.time));
-    compSeries.forEach((s) => s.points.forEach((p) => p.time > 0 && allTimes.push(p.time)));
-
-    const minTime = allTimes.length > 0 ? Math.min(...allTimes) : 0;
-    const maxTime = allTimes.length > 0 ? Math.max(...allTimes) : 1;
-    const timeSpan = maxTime - minTime || 1;
 
     // Helper to calculate (x, y) coordinates for any point
     const calcXY = (time: number, pct: number, fallbackRatio: number) => {
@@ -717,7 +715,10 @@ export function InteractiveStockChart({
       if (!candle) continue;
 
       const x = padding.left + (idx / Math.max(visibleCandles.length - 1, 1)) * chartWidth;
-      const date = new Date(candle.date || candle.timestamp);
+      // The comparison axis is linear in time, not in candles, so read the time at the tick
+      const date = comparisonData
+        ? new Date(comparisonData.minTime + ((x - padding.left) / chartWidth) * comparisonData.timeSpan)
+        : new Date(candle.date || candle.timestamp);
 
       let label = "";
       if (currentRange === "1D" || isOneDayYtd) {
@@ -742,11 +743,11 @@ export function InteractiveStockChart({
     }
 
     return ticks;
-  }, [visibleCandles, chartWidth, padding.left, currentRange]);
+  }, [visibleCandles, chartWidth, padding.left, currentRange, comparisonData]);
 
   // Drag Panning
   const handleMouseDown = (e: React.MouseEvent) => {
-    if (e.button !== 0 || isComparing) return;
+    if (e.button !== 0) return;
     if (viewWindow) {
       setIsPanning(true);
       panStartRef.current = {
@@ -785,7 +786,7 @@ export function InteractiveStockChart({
     const boundedX = Math.max(0, Math.min(chartWidth, mouseX));
     const ratio = boundedX / chartWidth;
     const index = isComparing && comparisonData
-      ? Math.round(ratio * (comparisonData.baseCoords.length - 1))
+      ? nearestIndex(comparisonData.baseCoords, padding.left + boundedX)
       : Math.round(ratio * (SAMPLE_POINTS - 1));
     setHoverIndex(index);
   };
@@ -855,7 +856,7 @@ export function InteractiveStockChart({
     const basePt = comparisonData.baseCoords[hoverIndex] || comparisonData.baseCoords[comparisonData.baseCoords.length - 1];
     if (!basePt) return null;
 
-    const comps = comparisonData.compPaths.map((p) => {
+    const comps = comparisonData.compPaths.filter((p) => p.coords.length > 0).map((p) => {
       // Find nearest candle in time to base point
       const matched = p.coords.reduce((prev, curr) =>
         Math.abs(curr.time - basePt.time) < Math.abs(prev.time - basePt.time) ? curr : prev
@@ -940,17 +941,36 @@ export function InteractiveStockChart({
 
           {/* Controls Right */}
           <div className="flex items-center gap-1.5 text-[var(--text-muted)]">
-            {/* Zoom Status & Reset Pill */}
-            {viewWindow !== null && !isComparing && (
+            {/* Zoom In / Out / Reset */}
+            <div className="flex items-center bg-[var(--bg-card-hover)] rounded-lg p-0.5 border border-[var(--border)]">
+              <button
+                onClick={() => zoomBy(0.8, 0.5)}
+                disabled={!canZoom}
+                className="p-1 rounded enabled:hover:text-[var(--text-primary)] disabled:opacity-40"
+                title="Zoom in"
+                aria-label="Zoom in"
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+              <button
+                onClick={() => zoomBy(1.25, 0.5)}
+                disabled={!viewWindow}
+                className="p-1 rounded enabled:hover:text-[var(--text-primary)] disabled:opacity-40"
+                title="Zoom out"
+                aria-label="Zoom out"
+              >
+                <Minus className="w-3.5 h-3.5" />
+              </button>
               <button
                 onClick={() => setViewWindow(null)}
-                className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--positive)]/10 text-[var(--positive)] border border-[var(--positive)]/25 hover:bg-[var(--positive)]/20 transition-colors text-[11px] font-[var(--weight-medium)]"
-                title="Click or double-click to reset zoom"
+                disabled={!viewWindow}
+                className="p-1 rounded enabled:hover:text-[var(--text-primary)] disabled:opacity-40"
+                title="Reset zoom"
+                aria-label="Reset zoom"
               >
-                <RotateCcw className="w-3 h-3" />
-                <span>Reset Zoom</span>
+                <RotateCcw className="w-3.5 h-3.5" />
               </button>
-            )}
+            </div>
 
             {/* Area / Candle Toggle (Only enabled when not comparing) */}
             {!isComparing && (
@@ -1192,21 +1212,20 @@ export function InteractiveStockChart({
           ref={containerRef}
           onMouseDown={handleMouseDown}
           onMouseUp={handleMouseUp}
-          onDoubleClick={() => !isComparing && setViewWindow(null)}
+          onDoubleClick={() => setViewWindow(null)}
           className={`relative w-full select-none mt-2 ${
-            isComparing
-              ? "cursor-crosshair"
-              : viewWindow
-              ? isPanning
-                ? "cursor-grabbing"
-                : "cursor-grab"
-              : "cursor-crosshair"
+            viewWindow ? (isPanning ? "cursor-grabbing" : "cursor-grab") : "cursor-crosshair"
           }`}
           style={{ height: `${height}px` }}
         >
+          {isPreparingComparison && (
+            <div className="absolute inset-0 flex items-center justify-center" role="status" aria-label="Loading chart">
+              <Loader2 className="w-5 h-5 animate-spin text-[var(--text-muted)]" />
+            </div>
+          )}
           <svg
             viewBox={`0 0 ${containerWidth} ${height}`}
-            className="w-full h-full overflow-visible"
+            className={`w-full h-full overflow-visible ${isPreparingComparison ? "invisible" : ""}`}
             onMouseMove={handleMouseMove}
             onMouseLeave={handleMouseLeave}
           >
@@ -1693,7 +1712,6 @@ export function InteractiveStockChart({
                           nominal >= 0 ? "text-emerald-400" : "text-rose-400"
                         }`}
                       >
-                        {nominal >= 0 ? "+" : ""}
                         {formatChange(nominal, currency)}
                       </div>
                     </div>
@@ -1748,7 +1766,6 @@ export function InteractiveStockChart({
                           nominal >= 0 ? "text-emerald-400" : "text-rose-400"
                         }`}
                       >
-                        {nominal >= 0 ? "+" : ""}
                         {formatChange(nominal, asset.currency)}
                       </div>
                     </div>
@@ -1800,6 +1817,57 @@ export function InteractiveStockChart({
       />
     </>
   );
+}
+
+const isCryptoSymbol = (sym: string) => sym.toUpperCase().endsWith("-USD");
+
+/**
+ * Crypto trades around the clock, so its 1D chart is the last 24 hours and can miss the
+ * session of a stock entirely (at night, on weekends). Next to a stock it loads 5D instead,
+ * which the comparison cuts to that session.
+ */
+function compareFetchRange(compareSymbol: string, baseSymbol: string, range: TimeRange): TimeRange {
+  return range === "1D" && isCryptoSymbol(compareSymbol) && !isCryptoSymbol(baseSymbol) ? "5D" : range;
+}
+
+const candleTime = (c: CandlePoint) => new Date(c.date || c.timestamp || 0).getTime();
+
+/**
+ * Candles between start and end. Markets rarely share timestamps, so the last price known
+ * before the start and the last one before the end are carried to the edges. Empty when no
+ * candle falls inside.
+ */
+function sliceToWindow(candles: CandlePoint[], start: number, end: number) {
+  const timed = candles.map((candle) => ({ time: candleTime(candle), candle }));
+  const inside = timed.filter((p) => p.time >= start && p.time <= end);
+  if (inside.length === 0) return [];
+
+  const before = timed.filter((p) => p.time < start).pop();
+  if (before && inside[0].time > start) inside.unshift({ ...before, time: start });
+  const last = inside[inside.length - 1];
+  if (last.time < end) inside.push({ ...last, time: end });
+  return inside;
+}
+
+const nearestIndex = (coords: { x: number }[], x: number) =>
+  coords.reduce((best, c, i) => (Math.abs(c.x - x) < Math.abs(coords[best].x - x) ? i : best), 0);
+
+/** The next zoom window, or null when everything is visible */
+function zoomWindow(
+  current: { start: number; end: number } | null,
+  total: number,
+  factor: number,
+  ratio: number
+): { start: number; end: number } | null {
+  const maxSpan = total - 1;
+  const { start, end } = current ?? { start: 0, end: maxSpan };
+  const span = end - start;
+  const newSpan = Math.max(Math.min(6, maxSpan), Math.round(span * factor));
+  if (newSpan >= maxSpan) return null;
+
+  const newStart = Math.round(start + ratio * (span - newSpan));
+  const clampedStart = Math.max(0, Math.min(maxSpan - newSpan, newStart));
+  return { start: clampedStart, end: clampedStart + newSpan };
 }
 
 // Utility for smooth SVG path rendering in comparison mode
