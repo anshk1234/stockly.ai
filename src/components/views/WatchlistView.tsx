@@ -50,21 +50,13 @@ export function WatchlistView({
   const { isGuest, openAuthModal, isWatchlistSaved, toggleWatchlist, openManageWatchlist } = useApp();
 
   const router = useRouter();
-  const [selectedStock, setSelectedStock] = useState<AssetQuote | null>(null);
   const [currentRange, setCurrentRange] = useState<TimeRange>("1D");
   const [candles, setCandles] = useState<CandlePoint[]>([]);
   const [previousClose, setPreviousClose] = useState<number>(0);
   const [isLoadingChart, setIsLoadingChart] = useState(false);
 
-  useEffect(() => {
-    if (watchlist.length > 0) {
-      if (!selectedStock || !watchlist.some((s) => s.symbol === selectedStock.symbol)) {
-        setSelectedStock(watchlist[0]);
-      }
-    } else {
-      setSelectedStock(null);
-    }
-  }, [watchlist, selectedStock]);
+  // The chart's main asset is always the first row
+  const selectedStock = watchlist[0] ?? null;
 
   // Symbols from the current watchlist to display in comparison mode
   const otherWatchlistSymbols = React.useMemo(() => {
@@ -74,16 +66,18 @@ export function WatchlistView({
       .map((item) => item.symbol);
   }, [watchlist, selectedStock]);
 
-  const activeSymbol = selectedStock?.symbol || "MSFT";
+  const activeSymbol = selectedStock?.symbol;
 
   // In-memory client cache for watchlist charts (60-second freshness window)
   const chartCacheRef = useRef<Record<string, { candles: CandlePoint[]; previousClose?: number; timestamp: number }>>({});
 
   useEffect(() => {
-    if (isGuest) return;
+    if (isGuest || !activeSymbol) return;
+    const symbol = activeSymbol;
+    let cancelled = false;
 
     async function loadChart() {
-      const cacheKey = `${activeSymbol}-${currentRange}`;
+      const cacheKey = `${symbol}-${currentRange}`;
       const cached = chartCacheRef.current[cacheKey];
       const now = Date.now();
       if (cached && now - cached.timestamp < 60000) {
@@ -95,7 +89,7 @@ export function WatchlistView({
 
       setIsLoadingChart(true);
       try {
-        const res = await fetch(`/api/stock/${encodeURIComponent(activeSymbol)}/chart?range=${currentRange}`);
+        const res = await fetch(`/api/stock/${encodeURIComponent(symbol)}/chart?range=${currentRange}`);
         const data = await res.json();
         if (data.candles) {
           chartCacheRef.current[cacheKey] = {
@@ -103,16 +97,21 @@ export function WatchlistView({
             previousClose: data.previousClose,
             timestamp: Date.now(),
           };
-          setCandles(data.candles);
         }
+        // The symbol or range changed while this was loading
+        if (cancelled) return;
+        if (data.candles) setCandles(data.candles);
         if (data.previousClose) setPreviousClose(data.previousClose);
       } catch (err) {
         console.error("Failed to load watchlist chart:", err);
       } finally {
-        setIsLoadingChart(false);
+        if (!cancelled) setIsLoadingChart(false);
       }
     }
     loadChart();
+    return () => {
+      cancelled = true;
+    };
   }, [activeSymbol, currentRange, isGuest]);
 
   // Guest View: When user has not signed in yet
@@ -351,7 +350,7 @@ export function WatchlistView({
           action={
             <div className="flex items-center gap-2">
               <span className="text-[var(--text-xs)] text-[var(--text-muted)]">
-                Displaying: <span className="font-[var(--weight-medium)] text-[var(--text-primary)]">{activeSymbol}</span>
+                Displaying: <span className="font-[var(--weight-medium)] text-[var(--text-primary)]">{activeSymbol ?? "—"}</span>
               </span>
             </div>
           }
