@@ -358,8 +358,9 @@ export function InteractiveStockChart({
   const activePrice = activeCandle ? activeCandle.close : initialPrice;
   const isHovering = hoverIndex !== null;
 
+  // initialChange is today's change, so YTD is always measured from last year's close
   const effectiveChange = activeCandle
-    ? isHovering
+    ? isHovering || currentRange === "YTD"
       ? activeCandle.close - previousClose
       : initialChange
     : initialChange;
@@ -689,6 +690,11 @@ export function InteractiveStockChart({
     const count = Math.min(6, Math.max(2, Math.floor(chartWidth / 110)));
     const ticks = [];
     const step = (visibleCandles.length - 1) / (count - 1);
+    // Early in the year every YTD tick is in the same month, so name the day too
+    const isShortYtd =
+      currentRange === "YTD" &&
+      visibleCandles[visibleCandles.length - 1].timestamp - visibleCandles[0].timestamp <
+        60 * 24 * 60 * 60 * 1000;
 
     for (let i = 0; i < count; i++) {
       const idx = Math.min(Math.round(i * step), visibleCandles.length - 1);
@@ -705,7 +711,7 @@ export function InteractiveStockChart({
           minute: "2-digit",
           hour12: true,
         });
-      } else if (currentRange === "5D" || currentRange === "1M") {
+      } else if (currentRange === "5D" || currentRange === "1M" || isShortYtd) {
         label = date.toLocaleDateString("en-US", {
           month: "short",
           day: "numeric",
@@ -788,7 +794,7 @@ export function InteractiveStockChart({
     const lMonth = last.toLocaleString("en-US", { month: "short" });
     const year = last.getFullYear();
 
-    if (currentRange === "1D") {
+    if (currentRange === "1D" || first.toDateString() === last.toDateString()) {
       return last.toLocaleDateString("en-US", {
         month: "short",
         day: "numeric",

@@ -511,6 +511,16 @@ export async function getStockDetails(symbol: string): Promise<DetailedStockQuot
 }
 
 /**
+ * The range whose interval and cache time suit YTD today. Daily candles draw no
+ * curve in the first weeks of the year, so YTD starts out as detailed as 5D.
+ */
+export function getYtdResolution(now = Date.now()): "5D" | "1M" | "6M" {
+  const yearStart = Date.UTC(new Date(now).getUTCFullYear(), 0, 1);
+  const days = (now - yearStart) / (24 * 60 * 60 * 1000);
+  return days < 8 ? "5D" : days < 32 ? "1M" : "6M";
+}
+
+/**
  * Retrieve Historical Chart Candlesticks
  */
 export async function getStockChart(
@@ -518,14 +528,15 @@ export async function getStockChart(
   range: TimeRange = "1D"
 ): Promise<{ candles: CandlePoint[]; previousClose: number }> {
   // Ultra-protective caching: 24h for multi-year, 12h for multi-month, 10m for 5D, 60s for 1D
+  const resolution = range === "YTD" ? getYtdResolution() : range;
   const ttl =
-    range === "1D"
+    resolution === "1D"
       ? 60
-      : range === "5D"
+      : resolution === "5D"
       ? 600
-      : range === "1M"
+      : resolution === "1M"
       ? 14400
-      : range === "6M" || range === "YTD"
+      : resolution === "6M"
       ? 43200
       : 86400; // 24 hours for 1Y, 5Y, MAX
 
@@ -560,8 +571,9 @@ export async function getStockChart(
           period1 = new Date(now - 180 * 24 * 60 * 60 * 1000);
           break;
         case "YTD":
-          interval = "1d";
-          period1 = new Date(new Date().getFullYear(), 0, 1);
+          interval = resolution === "5D" ? "5m" : resolution === "1M" ? "1h" : "1d";
+          // Reaches into last year for its final close, the YTD baseline
+          period1 = new Date(Date.UTC(new Date(now).getUTCFullYear(), 0, 1) - 10 * 24 * 60 * 60 * 1000);
           break;
         case "1Y":
           interval = "1d";
@@ -579,7 +591,12 @@ export async function getStockChart(
           break;
       }
 
-      const result = await yf.chart(symbol, { period1, interval });
+      const result = await yf.chart(symbol, {
+        period1,
+        interval,
+        // After-hours trades would shift the YTD baseline away from the official close
+        ...(range === "YTD" && { includePrePost: false }),
+      });
       let quotes = (result?.quotes || []).filter(
         (q) => q.close !== null && q.close !== undefined && !isNaN(q.close)
       );
@@ -617,8 +634,27 @@ export async function getStockChart(
         }
       }
 
+      // Split at the new year in the exchange's own time zone
+      let lastYearClose: number | undefined;
+      if (range === "YTD") {
+        const yearStart =
+          Date.UTC(new Date(now).getUTCFullYear(), 0, 1) - (result?.meta?.gmtoffset ?? 0) * 1000;
+        const lastYear = quotes.filter((q) => new Date(q.date).getTime() < yearStart);
+        const thisYear = quotes.slice(lastYear.length);
+        lastYearClose = lastYear.at(-1)?.close ?? undefined;
+        if (thisYear.length > 1) {
+          quotes = thisYear;
+        } else if (lastYear.length > 0) {
+          // No trading yet this year: show the last session, which ends at 0% YTD
+          const lastCandleMs = new Date(quotes[quotes.length - 1].date).getTime();
+          quotes = quotes.filter((q) => new Date(q.date).getTime() >= lastCandleMs - 14 * 60 * 60 * 1000);
+        }
+      }
+
       const previousClose =
-        range === "1D"
+        lastYearClose !== undefined
+          ? lastYearClose
+          : range === "1D"
           ? result?.meta?.previousClose ?? result?.meta?.chartPreviousClose ?? 0
           : result?.meta?.chartPreviousClose ?? result?.meta?.previousClose ?? 0;
 
