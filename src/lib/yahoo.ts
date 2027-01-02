@@ -571,9 +571,10 @@ export async function getStockChart(
           period1 = new Date(now - 180 * 24 * 60 * 60 * 1000);
           break;
         case "YTD":
-          interval = resolution === "5D" ? "5m" : resolution === "1M" ? "1h" : "1d";
-          // Reaches into last year for its final close, the YTD baseline
-          period1 = new Date(Date.UTC(new Date(now).getUTCFullYear(), 0, 1) - 10 * 24 * 60 * 60 * 1000);
+          // Daily candles first, for last year's official close. They go back a year further
+          // because on January 1 UTC it can still be December 31 at the exchange.
+          interval = "1d";
+          period1 = new Date(Date.UTC(new Date(now).getUTCFullYear() - 1, 0, 1) - 10 * 24 * 60 * 60 * 1000);
           break;
         case "1Y":
           interval = "1d";
@@ -634,26 +635,42 @@ export async function getStockChart(
         }
       }
 
-      // Split at the new year in the exchange's own time zone
-      let lastYearClose: number | undefined;
+      let ytdBaseline: number | undefined;
       if (range === "YTD") {
-        const yearStart =
-          Date.UTC(new Date(now).getUTCFullYear(), 0, 1) - (result?.meta?.gmtoffset ?? 0) * 1000;
-        const lastYear = quotes.filter((q) => new Date(q.date).getTime() < yearStart);
+        // The exchange's own clock decides which year it is and when it started
+        const offsetMs = (result?.meta?.gmtoffset ?? 0) * 1000;
+        const yearStart = Date.UTC(new Date(now + offsetMs).getUTCFullYear(), 0, 1) - offsetMs;
+        const beforeYear = (q: { date: Date }) => new Date(q.date).getTime() < yearStart;
+        ytdBaseline = quotes.filter(beforeYear).at(-1)?.close ?? undefined;
+
+        const detail = getYtdResolution(now + offsetMs);
+        if (detail !== "6M") {
+          const intraday = await yf.chart(symbol, {
+            period1: new Date(yearStart - 10 * 24 * 60 * 60 * 1000),
+            interval: detail === "5D" ? "5m" : "1h",
+            includePrePost: false,
+          });
+          quotes = (intraday?.quotes || []).filter(
+            (q) => q.close !== null && q.close !== undefined && !isNaN(q.close)
+          );
+        }
+
+        const lastYear = quotes.filter(beforeYear);
         const thisYear = quotes.slice(lastYear.length);
-        lastYearClose = lastYear.at(-1)?.close ?? undefined;
-        if (thisYear.length > 1) {
+        if (thisYear.length > 1 || lastYear.length === 0) {
           quotes = thisYear;
-        } else if (lastYear.length > 0) {
-          // No trading yet this year: show the last session, which ends at 0% YTD
-          const lastCandleMs = new Date(quotes[quotes.length - 1].date).getTime();
+        } else {
+          // Too little trading this year for a line: start with last year's final session
+          const lastCandleMs = new Date(lastYear[lastYear.length - 1].date).getTime();
           quotes = quotes.filter((q) => new Date(q.date).getTime() >= lastCandleMs - 14 * 60 * 60 * 1000);
+          // No trading yet: 0% YTD, even if the last intraday trade differs from the official close
+          if (thisYear.length === 0) ytdBaseline = quotes[quotes.length - 1].close ?? undefined;
         }
       }
 
       const previousClose =
-        lastYearClose !== undefined
-          ? lastYearClose
+        ytdBaseline !== undefined
+          ? ytdBaseline
           : range === "1D"
           ? result?.meta?.previousClose ?? result?.meta?.chartPreviousClose ?? 0
           : result?.meta?.chartPreviousClose ?? result?.meta?.previousClose ?? 0;
