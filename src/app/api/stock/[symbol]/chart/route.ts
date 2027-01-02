@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getStockChart, getYtdResolution } from "@/lib/yahoo";
+import { getStockChart } from "@/lib/yahoo";
 import { TimeRange } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -18,7 +18,7 @@ export async function GET(
 
   try {
     const data = await getStockChart(decodeURIComponent(symbol).toUpperCase(), range);
-    const resolution = range === "YTD" ? getYtdResolution() : range;
+    const { resolution } = data;
     const cacheHeader =
       resolution === "1D"
         ? "public, max-age=60, s-maxage=60, stale-while-revalidate=120"

@@ -514,7 +514,7 @@ export async function getStockDetails(symbol: string): Promise<DetailedStockQuot
  * The range whose interval and cache time suit YTD today. Daily candles draw no
  * curve in the first weeks of the year, so YTD starts out as detailed as 5D.
  */
-export function getYtdResolution(now = Date.now()): "5D" | "1M" | "6M" {
+function getYtdResolution(now: number): "5D" | "1M" | "6M" {
   const yearStart = Date.UTC(new Date(now).getUTCFullYear(), 0, 1);
   const days = (now - yearStart) / (24 * 60 * 60 * 1000);
   return days < 8 ? "5D" : days < 32 ? "1M" : "6M";
@@ -526,10 +526,9 @@ export function getYtdResolution(now = Date.now()): "5D" | "1M" | "6M" {
 export async function getStockChart(
   symbol: string,
   range: TimeRange = "1D"
-): Promise<{ candles: CandlePoint[]; previousClose: number }> {
+): Promise<{ candles: CandlePoint[]; previousClose: number; resolution: TimeRange }> {
   // Ultra-protective caching: 24h for multi-year, 12h for multi-month, 10m for 5D, 60s for 1D
-  const resolution = range === "YTD" ? getYtdResolution() : range;
-  const ttl =
+  const ttl = ({ resolution }: { resolution: TimeRange }) =>
     resolution === "1D"
       ? 60
       : resolution === "5D"
@@ -635,6 +634,7 @@ export async function getStockChart(
         }
       }
 
+      let resolution = range;
       let ytdBaseline: number | undefined;
       if (range === "YTD") {
         // The exchange's own clock decides which year it is and when it started
@@ -643,11 +643,11 @@ export async function getStockChart(
         const beforeYear = (q: { date: Date }) => new Date(q.date).getTime() < yearStart;
         ytdBaseline = quotes.filter(beforeYear).at(-1)?.close ?? undefined;
 
-        const detail = getYtdResolution(now + offsetMs);
-        if (detail !== "6M") {
+        resolution = getYtdResolution(now + offsetMs);
+        if (resolution !== "6M") {
           const intraday = await yf.chart(symbol, {
             period1: new Date(yearStart - 10 * 24 * 60 * 60 * 1000),
-            interval: detail === "5D" ? "5m" : "1h",
+            interval: resolution === "5D" ? "5m" : "1h",
             includePrePost: false,
           });
           quotes = (intraday?.quotes || []).filter(
@@ -688,7 +688,7 @@ export async function getStockChart(
         }));
 
       // Keep provider candles unmodified for historical records integrity
-      return { candles, previousClose };
+      return { candles, previousClose, resolution };
     } catch (error) {
       console.error(`Error fetching chart for ${symbol}:`, error);
       throw error;
