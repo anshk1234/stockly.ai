@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { SlidersHorizontal, Star } from "lucide-react";
 import { AssetQuote, TimeRange, CandlePoint } from "@/lib/types";
 import { formatPrice, formatPercent } from "@/lib/utils";
@@ -48,6 +49,7 @@ export function WatchlistView({
 }: WatchlistViewProps) {
   const { isGuest, openAuthModal, isWatchlistSaved, toggleWatchlist, openManageWatchlist } = useApp();
 
+  const router = useRouter();
   const [selectedStock, setSelectedStock] = useState<AssetQuote | null>(null);
   const [currentRange, setCurrentRange] = useState<TimeRange>("1D");
   const [candles, setCandles] = useState<CandlePoint[]>([]);
@@ -282,7 +284,7 @@ export function WatchlistView({
                     return (
                       <tr
                         key={stock.symbol}
-                        onClick={() => setSelectedStock(stock)}
+                        onClick={() => router.push(`/stocks/${encodeURIComponent(stock.symbol)}`)}
                         className={`cursor-pointer transition-colors ${
                           isSelected ? "bg-[var(--bg-card-hover)]" : "hover:bg-[var(--bg-card-hover)]"
                         }`}
@@ -291,7 +293,13 @@ export function WatchlistView({
                         <div className="flex items-center gap-[var(--space-2)]">
                           <TickerLogo symbol={stock.symbol} name={stock.name} size={24} />
                           <div>
-                            <div className="font-[var(--weight-medium)] text-[var(--text-primary)]">{stock.name}</div>
+                            <Link
+                              href={`/stocks/${encodeURIComponent(stock.symbol)}`}
+                              onClick={(e) => e.stopPropagation()}
+                              className="font-[var(--weight-medium)] text-[var(--text-primary)]"
+                            >
+                              {stock.name}
+                            </Link>
                             <div className="text-[10px] text-[var(--text-muted)]">{stock.symbol}</div>
                           </div>
                         </div>
